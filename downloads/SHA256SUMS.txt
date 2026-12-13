@@ -1,0 +1,2 @@
+4fa1c21134ba7b83c122b1ac254d79cae4490232cb1d4a6d6e68a66cc898b188  HORNET-Core-1.0.0-portable.exe
+52598e4f963e1588adcc2a4bb340c3ff61b81f02518d7f7481dc0bd78aeebfc3  HORNET-Core-1.0.0-setup.exe
