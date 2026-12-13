@@ -1,9 +1,9 @@
 {
-    "version":  "1.0.0",
-    "notes":  "HORNET Core 1.0.0 - first public build.",
-    "released":  "2026-12-13T07:58:15Z",
-    "url":  "https://github.com/sapbica-ctrl/hornet/releases/download/v1.0.0/HORNET-Core-1.0.0-setup.exe",
-    "file":  "HORNET-Core-1.0.0-setup.exe",
-    "size":  178837426,
-    "sha256":  "52598e4f963e1588adcc2a4bb340c3ff61b81f02518d7f7481dc0bd78aeebfc3"
+    "version":  "1.0.1",
+    "notes":  "HORNET Core 1.0.1 - locked local voice, updater fix, cloud voice removed, bundled Python.",
+    "released":  "2026-12-13T14:04:22Z",
+    "url":  "https://github.com/sapbica-ctrl/hornet/releases/download/v1.0.1/HORNET-Core-1.0.1-setup.exe",
+    "file":  "HORNET-Core-1.0.1-setup.exe",
+    "size":  239059370,
+    "sha256":  "58c0efe4c235c338d89d9800e8c9c909bed9e6b294b6b8835be1035f85f3bf08"
 }
