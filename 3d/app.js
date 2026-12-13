@@ -101,9 +101,13 @@ import { RoomEnvironment } from './vendor/RoomEnvironment.js';
     const href = anchor.getAttribute('href') || '';
     fetch(href, { method: 'HEAD', cache: 'no-store' })
       .then((res) => {
-        if (!res.ok) throw new Error(String(res.status));
+        // Cross-origin hosts such as GitHub Releases may block HEAD/CORS.
+        // Only a real 404/410 means the build is missing.
+        if (res.status === 404 || res.status === 410) throw new Error(String(res.status));
       })
-      .catch(() => {
+      .catch((error) => {
+        const code = Number(error && error.message);
+        if (code !== 404 && code !== 410) return;
         anchor.dataset.missing = 'true';
         anchor.addEventListener('click', (event) => {
           event.preventDefault();
