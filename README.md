@@ -1,15 +1,16 @@
 # HORNET — download site
 
-**Live:** <https://sapbica-ctrl.github.io/hornet/>  
-**3D experience:** <https://sapbica-ctrl.github.io/hornet/3d/>  
+**Live (3D core experience is the main site):** <https://sapbica-ctrl.github.io/hornet/>  
+**Classic landing:** <https://sapbica-ctrl.github.io/hornet/classic/>  
 **Installers:** <https://github.com/sapbica-ctrl/hornet/releases>
 
-A self-contained landing page for HORNET: dark amber HUD aesthetic, animated
-ASCII core, live terminal demo, capability grid, privacy section, and a real
-download panel with SHA-256 checksums.
+The root page is the full Three.js "HORNET CORE" experience: a living amber
+core, scroll-driven panels, manifesto, and download CTAs. The older flat
+landing page is kept at `classic/`, and `/3d/` redirects to the root so old
+links still work.
 
-No framework, no bundler. Three files plus the `downloads/` folder, and a
-separate Three.js experience under `3d/`.
+No framework, no bundler. The root is `index.html` + `styles.css` + `app.js`
+plus `vendor/` (Three.js), and the classic landing lives under `classic/`.
 
 ## Preview
 

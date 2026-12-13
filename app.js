@@ -1,633 +1,624 @@
 /* ============================================================
-   HORNET landing — interaction layer
-   Vanilla JS. No dependencies. Respects reduced motion.
+   HORNET CORE — Three.js stage
+   Procedural glass core, rings, shards and dust. Scroll drives
+   the camera and the core across the page; drag spins it.
    ============================================================ */
+
+import * as THREE from 'three';
+import { RoomEnvironment } from './vendor/RoomEnvironment.js';
+
 (() => {
   'use strict';
 
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  const $ = (id) => document.getElementById(id);
 
-  /* ---------------------------------------------------------- toast */
-  const toastEl = document.getElementById('toast');
-  let toastTimer = 0;
+  /* ---------------------------------------------------------- loader */
+  const loaderEl = $('loader');
+  const loaderBar = $('loaderBar');
+  const loaderPct = $('loaderPct');
+  const toastEl = $('toast');
+
+  let loaderValue = 0;
+  let loaderFinished = false;
+
+  function paintLoader(value) {
+    const clamped = Math.max(0, Math.min(100, value));
+    if (loaderBar) loaderBar.style.width = `${clamped}%`;
+    if (loaderPct) loaderPct.textContent = String(Math.round(clamped)).padStart(2, '0');
+  }
+
+  function finishLoader() {
+    if (loaderFinished) return;
+    loaderFinished = true;
+    paintLoader(100);
+    window.setTimeout(() => {
+      if (loaderEl) loaderEl.classList.add('done');
+    }, reduceMotion ? 0 : 420);
+    window.setTimeout(() => {
+      if (loaderEl) loaderEl.remove();
+    }, 1500);
+  }
+
+  if (!reduceMotion) {
+    const loadTimer = window.setInterval(() => {
+      if (loaderFinished) {
+        window.clearInterval(loadTimer);
+        return;
+      }
+      loaderValue = Math.min(94, loaderValue + Math.random() * 10 + 3);
+      paintLoader(loaderValue);
+    }, 110);
+  } else {
+    paintLoader(100);
+  }
+
   function toast(message, ms = 5200) {
     if (!toastEl) return;
     toastEl.textContent = message;
     toastEl.classList.add('show');
-    window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), ms);
+    window.clearTimeout(toast._timer);
+    toast._timer = window.setTimeout(() => toastEl.classList.remove('show'), ms);
   }
 
-  /* ---------------------------------------------------------- boot sequence */
-  const boot = document.getElementById('boot');
-  const bootBar = document.getElementById('bootBar');
-  const bootText = document.getElementById('bootText');
-  if (boot) {
-    let booted = false;
-    const forceBoot = new URLSearchParams(window.location.search).has('boot');
-    try { booted = sessionStorage.getItem('hornetBoot') === '1'; } catch (e) { /* private mode */ }
+  /* ---------------------------------------------------------- helpers */
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smooth = (t) => t * t * (3 - 2 * t);
 
-    const finishBoot = () => {
-      if (boot.classList.contains('done')) return;
-      boot.classList.add('done');
-      document.body.style.overflow = '';
-      try { sessionStorage.setItem('hornetBoot', '1'); } catch (e) { /* ignore */ }
-      window.setTimeout(() => boot.remove(), 700);
-    };
-
-    if ((booted && !forceBoot) || reduceMotion) {
-      finishBoot();
-      boot.style.display = 'none';
-    } else {
-      document.body.style.overflow = 'hidden';
-      const phrases = ['INITIALISING CORE', 'MOUNTING 278 TOOLS', 'LINKING LOCAL MODEL', 'HORNET ONLINE'];
-      let step = 0;
-      if (bootBar) bootBar.style.width = '10%';
-
-      const bootTimer = window.setInterval(() => {
-        step += 1;
-        if (bootBar) bootBar.style.width = `${Math.min(100, 10 + step * 24)}%`;
-        if (bootText) bootText.textContent = phrases[Math.min(step, phrases.length - 1)];
-        if (step >= 4) {
-          window.clearInterval(bootTimer);
-          window.setTimeout(finishBoot, 340);
-        }
-      }, 150);
-      // Failsafe: never trap the page behind the overlay.
-      window.setTimeout(finishBoot, 1900);
+  function hasWebGL() {
+    try {
+      const c = document.createElement('canvas');
+      return Boolean(
+        window.WebGLRenderingContext &&
+        (c.getContext('webgl2') || c.getContext('webgl') || c.getContext('experimental-webgl'))
+      );
+    } catch (error) {
+      return false;
     }
   }
 
-  /* ---------------------------------------------------------- kinetic headline */
-  document.querySelectorAll('.hero-title .line').forEach((line) => {
-    const text = line.textContent || '';
-    line.textContent = '';
-    let index = 0;
+  /* ---------------------------------------------------------- reveal */
+  const revealEls = Array.from(document.querySelectorAll('[data-reveal]'));
+  function revealAll() {
+    revealEls.forEach((el) => el.classList.add('is-visible'));
+  }
+  if (reduceMotion || !('IntersectionObserver' in window)) {
+    revealAll();
+  } else {
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add('is-visible');
+        io.unobserve(entry.target);
+      });
+    }, { threshold: 0.18, rootMargin: '0px 0px -10% 0px' });
+    revealEls.forEach((el) => io.observe(el));
+  }
 
-    const addChar = (ch, parent) => {
-      const span = document.createElement('span');
-      span.className = ch === ' ' ? 'char space' : 'char';
-      span.style.setProperty('--ci', String(index));
-      span.textContent = ch === ' ' ? '\u00a0' : ch;
-      parent.appendChild(span);
-      index += 1;
-    };
-
-    // Group characters into words so the headline can never break mid-word.
-    text.split(' ').forEach((word, wordIndex, words) => {
-      const wordEl = document.createElement('span');
-      wordEl.className = 'word';
-      Array.from(word).forEach((ch) => addChar(ch, wordEl));
-      line.appendChild(wordEl);
-      if (wordIndex < words.length - 1) addChar(' ', line);
-    });
+  /* ---------------------------------------------------------- downloads */
+  document.querySelectorAll('[data-download]').forEach((anchor) => {
+    const href = anchor.getAttribute('href') || '';
+    fetch(href, { method: 'HEAD', cache: 'no-store' })
+      .then((res) => {
+        // Cross-origin hosts such as GitHub Releases may block HEAD/CORS.
+        // Only a real 404/410 means the build is missing.
+        if (res.status === 404 || res.status === 410) throw new Error(String(res.status));
+      })
+      .catch((error) => {
+        const code = Number(error && error.message);
+        if (code !== 404 && code !== 410) return;
+        anchor.dataset.missing = 'true';
+        anchor.addEventListener('click', (event) => {
+          event.preventDefault();
+          toast('This build is not published yet. Run hornet-site\\build-downloads.ps1, then reload.');
+        });
+      });
   });
 
-  /* ---------------------------------------------------------- nav */
-  const nav = document.getElementById('nav');
-  const navLinks = document.getElementById('navLinks');
-  const navToggle = document.getElementById('navToggle');
+  /* ---------------------------------------------------------- HUD + wordmark */
+  const hudMode = $('hudMode');
+  const hudCount = $('hudCount');
+  const scrollFill = $('scrollFill');
+  const wordmarkLayer = $('wordmarkLayer');
+  const wordmark = document.querySelector('.wordmark');
+  const panels = Array.from(document.querySelectorAll('.panel'));
+  const panelNames = ['CORE', 'MANIFESTO', 'SEE', 'ACT', 'OWN', 'INSTALL'];
+  let lastPanel = -1;
 
-  const onScroll = () => {
-    if (nav) nav.classList.toggle('scrolled', window.scrollY > 24);
-  };
-  onScroll();
-  window.addEventListener('scroll', onScroll, { passive: true });
+  function updateChrome(scrollY, maxScroll) {
+    const progress = maxScroll > 0 ? clamp(scrollY / maxScroll, 0, 1) : 0;
+    if (scrollFill) scrollFill.style.width = `${(progress * 100).toFixed(2)}%`;
 
-  if (navToggle && navLinks) {
-    navToggle.addEventListener('click', () => {
-      const open = navLinks.classList.toggle('open');
-      navToggle.setAttribute('aria-expanded', String(open));
-    });
-    navLinks.querySelectorAll('a').forEach((link) => {
-      link.addEventListener('click', () => {
-        navLinks.classList.remove('open');
-        navToggle.setAttribute('aria-expanded', 'false');
+    if (wordmarkLayer) {
+      wordmarkLayer.style.transform = `translate3d(0, ${(scrollY * 0.07).toFixed(1)}px, 0)`;
+    }
+    if (wordmark) {
+      const scale = 1 + progress * 0.12;
+      wordmark.style.transform = `translate3d(0, ${(scrollY * -0.03).toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
+      wordmark.style.opacity = String(1 - progress * 0.55);
+    }
+
+    if (panels.length) {
+      const mid = scrollY + window.innerHeight * 0.5;
+      let active = 0;
+      panels.forEach((panel, index) => {
+        const top = panel.offsetTop;
+        if (mid >= top) active = index;
       });
-    });
+      if (active !== lastPanel) {
+        lastPanel = active;
+        if (hudMode) hudMode.textContent = panelNames[active] || 'CORE';
+        if (hudCount) hudCount.textContent = String(active).padStart(2, '0');
+      }
+    }
   }
 
-  /* ---------------------------------------------------------- scroll progress + parallax */
-  const progressBar = document.getElementById('scrollProgress');
-  const heroEl = document.querySelector('.hero');
-  const heroCopy = document.querySelector('.hero-copy');
-  const orbFrameEl = document.getElementById('orbFrame');
-  const tickerTrack = document.querySelector('.ticker-track');
-  const parallaxOn = finePointer && !reduceMotion;
+  /* ---------------------------------------------------------- 3D stage */
+  const canvas = $('webgl');
+  const fallback = $('fallbackOrb');
+  let stage = null;
+
+  function buildStage() {
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      alpha: true,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.02;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 0, 8.2);
+
+    // Warm studio environment for the glass.
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envRT.texture;
+    pmrem.dispose();
+
+    // Lights
+    const hemi = new THREE.HemisphereLight(0xffd9a0, 0x1a0d04, 0.35);
+    scene.add(hemi);
+
+    const key = new THREE.DirectionalLight(0xffe2bd, 2.0);
+    key.position.set(4.5, 6.5, 5.5);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.near = 0.5;
+    key.shadow.camera.far = 24;
+    key.shadow.camera.left = -5;
+    key.shadow.camera.right = 5;
+    key.shadow.camera.top = 5;
+    key.shadow.camera.bottom = -5;
+    key.shadow.bias = -0.0006;
+    key.shadow.radius = 4;
+    scene.add(key);
+
+    const fill = new THREE.DirectionalLight(0x9fb4c8, 0.4);
+    fill.position.set(-6, 2, 3);
+    scene.add(fill);
+
+    const rim = new THREE.DirectionalLight(0xff9a4d, 1.9);
+    rim.position.set(0, -3.5, -4);
+    scene.add(rim);
+
+    const amberPoint = new THREE.PointLight(0xffb800, 3.2, 10, 2);
+    amberPoint.position.set(0, 0.2, 1.4);
+    scene.add(amberPoint);
+
+    // Contact shadow
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(24, 24),
+      new THREE.ShadowMaterial({ color: 0x000000, opacity: 0.4 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -2.05;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Core group
+    const coreGroup = new THREE.Group();
+    scene.add(coreGroup);
+
+    const shell = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(1.2, 1),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xd98a3f,
+        metalness: 0.02,
+        roughness: 0.12,
+        transmission: 0.55,
+        thickness: 1.6,
+        ior: 1.4,
+        clearcoat: 1,
+        clearcoatRoughness: 0.05,
+        envMapIntensity: 1.3,
+        flatShading: true,
+        transparent: true,
+        opacity: 1,
+      })
+    );
+    shell.castShadow = true;
+    coreGroup.add(shell);
+
+    const inner = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.66, 1),
+      new THREE.MeshStandardMaterial({
+        color: 0xc66a1e,
+        emissive: 0xffb800,
+        emissiveIntensity: 1.25,
+        metalness: 0.55,
+        roughness: 0.34,
+        flatShading: true,
+      })
+    );
+    inner.castShadow = true;
+    coreGroup.add(inner);
+
+    const wire = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(1.24, 1),
+      new THREE.MeshBasicMaterial({
+        color: 0xb4551f,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.18,
+      })
+    );
+    coreGroup.add(wire);
+
+    // Rings
+    const ringGroup = new THREE.Group();
+    coreGroup.add(ringGroup);
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: 0xffb800,
+      emissive: 0x7a3408,
+      emissiveIntensity: 1.4,
+      metalness: 1,
+      roughness: 0.22,
+    });
+    const ringDefs = [
+      { radius: 1.84, tube: 0.013, rot: [Math.PI / 2.2, 0.18, 0.1] },
+      { radius: 2.12, tube: 0.009, rot: [Math.PI / 2.9, -0.5, 0.7] },
+      { radius: 2.44, tube: 0.007, rot: [Math.PI / 1.8, 0.9, -0.2] },
+    ];
+    ringDefs.forEach((def) => {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(def.radius, def.tube, 10, 220),
+        ringMat
+      );
+      ring.rotation.set(def.rot[0], def.rot[1], def.rot[2]);
+      ring.castShadow = true;
+      ringGroup.add(ring);
+    });
+
+    // Orbiting shards
+    const shards = new THREE.Group();
+    coreGroup.add(shards);
+    const shardMat = new THREE.MeshStandardMaterial({
+      color: 0xd98a3f,
+      emissive: 0x6a2606,
+      emissiveIntensity: 1.0,
+      metalness: 0.75,
+      roughness: 0.28,
+      flatShading: true,
+    });
+    const shardData = [];
+    const shardGeo = new THREE.TetrahedronGeometry(0.16, 0);
+    for (let i = 0; i < 14; i += 1) {
+      const shard = new THREE.Mesh(shardGeo, shardMat);
+      const radius = 1.95 + Math.random() * 0.95;
+      const angle = Math.random() * Math.PI * 2;
+      const height = (Math.random() - 0.5) * 2.2;
+      shard.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
+      shard.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      shard.scale.setScalar(0.6 + Math.random() * 0.8);
+      shard.castShadow = true;
+      shards.add(shard);
+      shardData.push({ shard, angle, radius, height, speed: 0.12 + Math.random() * 0.22 });
+    }
+
+    // Dust
+    const dustCount = 260;
+    const positions = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i += 1) {
+      const r = 2.4 + Math.random() * 3.2;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      positions[i * 3 + 1] = r * Math.cos(phi) * 0.7;
+      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const dust = new THREE.Points(
+      dustGeo,
+      new THREE.PointsMaterial({
+        color: 0xffb800,
+        size: 0.024,
+        transparent: true,
+        opacity: 0.4,
+        depthWrite: false,
+        sizeAttenuation: true,
+      })
+    );
+    scene.add(dust);
+
+    // Soft additive glow sprite behind the core
+    const glowCanvas = document.createElement('canvas');
+    glowCanvas.width = 256;
+    glowCanvas.height = 256;
+    const gctx = glowCanvas.getContext('2d');
+    const grad = gctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+    grad.addColorStop(0, 'rgba(255, 214, 164, 0.95)');
+    grad.addColorStop(0.28, 'rgba(233, 148, 82, 0.55)');
+    grad.addColorStop(0.62, 'rgba(180, 85, 31, 0.22)');
+    grad.addColorStop(1, 'rgba(180, 85, 31, 0)');
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, 256, 256);
+    const glowTex = new THREE.CanvasTexture(glowCanvas);
+    glowTex.encoding = THREE.sRGBEncoding;
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTex,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.82,
+      })
+    );
+    glow.scale.set(5.9, 5.9, 1);
+    glow.position.z = -0.9;
+    coreGroup.add(glow);
+
+    // Scroll keyframes: x position, y offset, camera z, scale
+    const keyframes = [
+      { x: 1.42, y: 0.02, z: 8.2, scale: 1.0 },
+      { x: 1.95, y: 0.05, z: 7.7, scale: 1.0 },
+      { x: -1.95, y: 0.0, z: 7.7, scale: 1.0 },
+      { x: 1.95, y: 0.04, z: 7.7, scale: 1.0 },
+      { x: -1.95, y: 0.0, z: 7.7, scale: 1.0 },
+      { x: 0, y: 0.18, z: 6.9, scale: 1.14 },
+    ];
+
+    return {
+      renderer, scene, camera, coreGroup, inner, ringGroup, shards, shardData,
+      dust, glow, keyframes,
+    };
+  }
+
+  const stageState = {
+    targetScroll: 0,
+    smoothScroll: 0,
+    spinY: 0,
+    spinX: -0.06,
+    velY: 0,
+    velX: 0,
+    mouseX: 0,
+    mouseY: 0,
+    camX: 0,
+    camY: 0,
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+    visible: !document.hidden,
+  };
+
+  function framePosition() {
+    const kf = stage.keyframes;
+    const segments = kf.length - 1;
+    const p = clamp(stageState.smoothScroll, 0, 1) * segments;
+    const index = Math.min(segments - 1, Math.floor(p));
+    const t = smooth(p - index);
+    const a = kf[index];
+    const b = kf[index + 1];
+    return {
+      x: lerp(a.x, b.x, t),
+      y: lerp(a.y, b.y, t),
+      z: lerp(a.z, b.z, t),
+      scale: lerp(a.scale, b.scale, t),
+    };
+  }
+
+  function resizeStage() {
+    if (!stage) return;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    stage.camera.aspect = width / height;
+    stage.camera.updateProjectionMatrix();
+    stage.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    stage.renderer.setSize(width, height);
+    if (reduceMotion) renderOnce();
+  }
+
+  function layoutStage(delta = 0.016) {
+    const frame = framePosition();
+    const mobile = window.innerWidth <= 720;
+    const x = mobile ? frame.x * 0.32 : frame.x;
+    const y = mobile ? frame.y + 2.05 : frame.y;
+    const z = mobile ? frame.z + 0.6 : frame.z;
+    const targetScale = mobile ? frame.scale * 0.8 : frame.scale;
+
+    // Time-based easing so motion stays consistent at any frame rate.
+    const step = Math.min(delta, 0.2);
+    const posK = 1 - Math.exp(-10 * step);
+    const camK = 1 - Math.exp(-9 * step);
+
+    stage.coreGroup.position.x = lerp(stage.coreGroup.position.x, x, posK);
+    stage.coreGroup.position.y = lerp(stage.coreGroup.position.y, y, posK);
+    stage.coreGroup.scale.setScalar(lerp(stage.coreGroup.scale.x, targetScale, posK));
+
+    stage.camera.position.z = lerp(stage.camera.position.z, z, camK);
+    stage.camera.position.x = lerp(stage.camera.position.x, stageState.mouseX * 0.26, camK);
+    stage.camera.position.y = lerp(stage.camera.position.y, stageState.mouseY * -0.2, camK);
+    stage.camera.lookAt(0, 0, 0);
+  }
+
+  function renderOnce() {
+    if (!stage) return;
+    const frame = framePosition();
+    const mobile = window.innerWidth <= 720;
+    stage.coreGroup.position.set(
+      mobile ? frame.x * 0.32 : frame.x,
+      mobile ? frame.y + 2.05 : frame.y,
+      0
+    );
+    stage.coreGroup.scale.setScalar(mobile ? frame.scale * 0.8 : frame.scale);
+    stage.coreGroup.rotation.set(stageState.spinX, stageState.spinY, 0);
+    stage.camera.position.set(0, 0, mobile ? frame.z + 0.6 : frame.z);
+    stage.camera.lookAt(0, 0, 0);
+    stage.renderer.render(stage.scene, stage.camera);
+  }
+
+  /* ---------------------------------------------------------- scroll */
   let scrollQueued = false;
-  let tickerTimer = 0;
 
-  function renderScroll() {
+  function readScroll() {
     scrollQueued = false;
-    const y = window.scrollY || window.pageYOffset || 0;
     const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-
-    if (progressBar) {
-      progressBar.style.width = `${Math.min(100, (y / max) * 100).toFixed(2)}%`;
-    }
-
-    if (parallaxOn && heroEl && heroCopy && orbFrameEl) {
-      const height = heroEl.offsetHeight || 1;
-      const p = Math.min(1, y / height);
-      heroCopy.style.transform = `translate3d(0, ${(-38 * p).toFixed(1)}px, 0)`;
-      heroCopy.style.opacity = String(1 - p * 0.42);
-      orbFrameEl.style.transform = `translate3d(0, ${(68 * p).toFixed(1)}px, 0) scale(${(1 - p * 0.05).toFixed(3)})`;
-      heroEl.style.setProperty('--grid-y', `${(y * 0.14).toFixed(1)}px`);
-    }
+    const y = window.scrollY || window.pageYOffset || 0;
+    stageState.targetScroll = clamp(y / max, 0, 1);
+    updateChrome(y, max);
   }
 
   function queueScroll() {
     if (scrollQueued) return;
     scrollQueued = true;
-    requestAnimationFrame(renderScroll);
+    requestAnimationFrame(readScroll);
   }
 
-  window.addEventListener('scroll', () => {
-    queueScroll();
-    // The marquee picks up speed while the page is moving.
-    if (tickerTrack) {
-      if (!tickerTimer) tickerTrack.style.animationDuration = '18s';
-      window.clearTimeout(tickerTimer);
-      tickerTimer = window.setTimeout(() => {
-        tickerTrack.style.animationDuration = '46s';
-        tickerTimer = 0;
-      }, 320);
-    }
-  }, { passive: true });
-  renderScroll();
-
-  /* ---------------------------------------------------------- cursor glow */
-  const glow = document.getElementById('cursorGlow');
-  if (glow && finePointer && !reduceMotion) {
-    let gx = window.innerWidth / 2;
-    let gy = window.innerHeight / 2;
-    let tx = gx;
-    let ty = gy;
-    glow.classList.add('on');
-
-    window.addEventListener('pointermove', (e) => {
-      tx = e.clientX;
-      ty = e.clientY;
-    }, { passive: true });
-
-    const loop = () => {
-      gx += (tx - gx) * 0.12;
-      gy += (ty - gy) * 0.12;
-      glow.style.transform = `translate3d(${gx}px, ${gy}px, 0)`;
-      requestAnimationFrame(loop);
-    };
-    requestAnimationFrame(loop);
-  }
-
-  /* ---------------------------------------------------------- reveal */
-  const revealEls = Array.from(document.querySelectorAll('[data-reveal]'));
-  if (reduceMotion || !('IntersectionObserver' in window)) {
-    revealEls.forEach((el) => el.classList.add('is-visible'));
-  } else {
-    const io = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (!entry.isIntersecting) return;
-        const el = entry.target;
-        const siblings = el.parentElement
-          ? Array.from(el.parentElement.children).filter((c) => c.hasAttribute('data-reveal'))
-          : [];
-        const index = Math.max(0, siblings.indexOf(el));
-        el.style.transitionDelay = `${Math.min(index * 60, 360)}ms`;
-        el.classList.add('is-visible');
-        io.unobserve(el);
-      });
-    }, { threshold: 0.12, rootMargin: '0px 0px -8% 0px' });
-    revealEls.forEach((el) => io.observe(el));
-  }
-
-  /* ---------------------------------------------------------- counters */
-  const counters = Array.from(document.querySelectorAll('[data-count]'));
-  function animateCounter(el) {
-    const target = Number(el.dataset.count || 0);
-    const suffix = el.dataset.suffix || '';
-    const duration = reduceMotion ? 0 : 1300;
-    const start = performance.now();
-    const fmt = new Intl.NumberFormat('en-US');
-    const step = (now) => {
-      const t = duration === 0 ? 1 : Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      el.textContent = fmt.format(Math.round(target * eased)) + suffix;
-      if (t < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  }
-  if ('IntersectionObserver' in window) {
-    const cio = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (!entry.isIntersecting) return;
-        animateCounter(entry.target);
-        cio.unobserve(entry.target);
-      });
-    }, { threshold: 0.6 });
-    counters.forEach((el) => cio.observe(el));
-  } else {
-    counters.forEach(animateCounter);
-  }
-
-  /* ---------------------------------------------------------- orb */
-  const canvas = document.getElementById('orb');
-  const frame = document.getElementById('orbFrame');
-  const hudTicker = document.getElementById('hudTicker');
-  const hudMessages = [
-    'AWAKENING CORE…',
-    'WORK MODE · READY',
-    'LOCAL INFERENCE · STABLE',
-    '278 TOOLS MOUNTED',
-    'AWAITING YOUR COMMAND',
-  ];
-
-  if (hudTicker && !reduceMotion) {
-    let mi = 0;
-    window.setInterval(() => {
-      mi = (mi + 1) % hudMessages.length;
-      hudTicker.textContent = hudMessages[mi];
-    }, 3000);
-  }
-
-  if (canvas && canvas.getContext) {
-    const ctx = canvas.getContext('2d');
-    const ramp = ' .:-=+*#%@';
-    const chars = ramp.split('');
-    let W = 0;
-    let H = 0;
-    let dpr = 1;
-    let running = true;
-    let visible = true;
-    let rafId = 0;
-    let lastDraw = 0;
-    let mouseX = 0;
-    let mouseY = 0;
-
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      W = rect.width;
-      H = rect.height;
-      canvas.width = Math.round(W * dpr);
-      canvas.height = Math.round(H * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-    resize();
-    window.addEventListener('resize', resize);
-
-    window.addEventListener('pointermove', (e) => {
-      mouseX = (e.clientX / window.innerWidth) * 2 - 1;
-      mouseY = (e.clientY / window.innerHeight) * 2 - 1;
-    }, { passive: true });
-
-    const light = (() => {
-      const v = [-0.45, -0.55, 0.72];
-      const len = Math.hypot(v[0], v[1], v[2]);
-      return v.map((n) => n / len);
-    })();
-
-    function draw(now) {
-      if (!running) return;
-      rafId = requestAnimationFrame(draw);
-      if (!visible) return;
-      if (now - lastDraw < 33) return;
-      lastDraw = now;
-
-      if (!W || !H) resize();
-      if (!W || !H) return;
-
-      ctx.clearRect(0, 0, W, H);
-
-      const cx = W / 2;
-      const cy = H / 2;
-      const R = Math.min(W, H) * 0.37;
-      const cell = W < 400 ? 6 : 7.4;
-      const scrollSpin = (window.scrollY || window.pageYOffset || 0) * 0.0018;
-      const t = now * 0.001 + scrollSpin;
-      const ry = t * 0.34 + mouseX * 0.45;
-      const rx = -0.38 + Math.sin(t * 0.3) * 0.06 + mouseY * 0.28;
-      const cosY = Math.cos(ry);
-      const sinY = Math.sin(ry);
-      const cosX = Math.cos(rx);
-      const sinX = Math.sin(rx);
-
-      ctx.font = `700 ${Math.max(7, cell + 2)}px "JetBrains Mono", ui-monospace, monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-
-      for (let sy = cy - R; sy <= cy + R; sy += cell) {
-        for (let sx = cx - R; sx <= cx + R; sx += cell) {
-          const u = (sx - cx) / R;
-          const v = (sy - cy) / R;
-          const r2 = u * u + v * v;
-          if (r2 > 1) continue;
-
-          const w = Math.sqrt(1 - r2);
-          // yaw
-          const x1 = u * cosY + w * sinY;
-          const z1 = -u * sinY + w * cosY;
-          // pitch
-          const y2 = v * cosX - z1 * sinX;
-          const z2 = v * sinX + z1 * cosX;
-
-          const diffuse = Math.max(0, x1 * light[0] + y2 * light[1] + z2 * light[2]);
-          const rim = Math.pow(1 - Math.max(0, z2), 2) * 0.45;
-          const intensity = Math.min(1, diffuse * 0.92 + rim + 0.05);
-          if (intensity < 0.12) continue;
-
-          const idx = Math.min(chars.length - 1, Math.floor(intensity * (chars.length - 1)));
-          const ch = chars[idx];
-          if (ch === ' ') continue;
-
-          const hot = intensity > 0.78;
-          ctx.fillStyle = hot
-            ? `rgba(255, 233, 168, ${0.45 + intensity * 0.5})`
-            : `rgba(255, 184, 0, ${0.22 + intensity * 0.62})`;
-          ctx.fillText(ch, sx, sy);
-        }
-      }
-
-      // orbit rings
-      for (let ring = 0; ring < 2; ring += 1) {
-        const radius = R * (1.02 + ring * 0.09);
-        const tilt = t * (ring ? -0.26 : 0.4) + ring * 1.1;
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(ring ? -0.42 : 0.24);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, radius, radius * (ring ? 0.22 : 0.34), tilt * 0.1, 0, Math.PI * 2);
-        ctx.strokeStyle = ring ? 'rgba(255,184,0,.14)' : 'rgba(255,184,0,.22)';
-        ctx.lineWidth = 1;
-        ctx.setLineDash(ring ? [2, 7] : [1, 5]);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // satellites
-      ctx.fillStyle = 'rgba(255, 211, 77, .9)';
-      for (let p = 0; p < 5; p += 1) {
-        const angle = t * (0.5 + p * 0.13) + p * 1.7;
-        const rad = R * (1.08 + (p % 2) * 0.12);
-        const px = cx + Math.cos(angle) * rad;
-        const py = cy + Math.sin(angle) * rad * 0.36;
-        ctx.beginPath();
-        ctx.arc(px, py, 1.6, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // edge ticks
-      ctx.strokeStyle = 'rgba(255,184,0,.22)';
-      ctx.lineWidth = 1;
-      for (let tick = 0; tick < 24; tick += 1) {
-        const a = (tick / 24) * Math.PI * 2;
-        const inner = R * 1.16;
-        const outer = R * (tick % 3 === 0 ? 1.2 : 1.18);
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
-        ctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
-        ctx.stroke();
-      }
-    }
-
-    if (reduceMotion) {
-      // One static frame.
-      visible = true;
-      draw(performance.now());
-      running = false;
-      cancelAnimationFrame(rafId);
-    } else {
-      if ('IntersectionObserver' in window && frame) {
-        new IntersectionObserver((entries) => {
-          visible = entries[0].isIntersecting;
-        }, { threshold: 0.05 }).observe(frame);
-      }
-      document.addEventListener('visibilitychange', () => {
-        visible = !document.hidden;
-      });
-      rafId = requestAnimationFrame(draw);
-    }
-  }
-
-  /* ---------------------------------------------------------- terminal */
-  const tw = {
-    cmd: document.getElementById('twCmd'),
-    out1: document.getElementById('twOut1'),
-    out2: document.getElementById('twOut2'),
-    out3: document.getElementById('twOut3'),
-  };
-
-  const scenes = [
-    {
-      cmd: 'what am I looking at',
-      out1: 'WORK MODE · Microsoft Word',
-      out2: '"Client Proposal - Draft.docx" · 1,842 chars',
-      out3: '✓ read in 0.2s · focus untouched',
-    },
-    {
-      cmd: 'type this here: Add a 30-day delivery clause.',
-      out1: 'target: Client Proposal - Draft.docx',
-      out2: 'appending paragraph to document…',
-      out3: '✓ verified in document · Word kept focus',
-    },
-    {
-      cmd: 'save this',
-      out1: 'attached through the Word object model',
-      out2: 'document has a path - safe to save',
-      out3: '✓ saved · written to the action trail',
-    },
-    {
-      cmd: 'open blender and add a torus',
-      out1: 'launching Blender in the background…',
-      out2: 'scene: default · objects: 1',
-      out3: '✓ torus created · 0 windows fronted',
-    },
-  ];
-
-  if (tw.cmd && tw.out1) {
-    let scene = 0;
-    let timers = [];
-
-    const clearTimers = () => {
-      timers.forEach((id) => window.clearTimeout(id));
-      timers = [];
-    };
-    const later = (fn, ms) => {
-      timers.push(window.setTimeout(fn, ms));
-    };
-
-    const renderStatic = () => {
-      const s = scenes[0];
-      tw.cmd.textContent = s.cmd;
-      tw.out1.textContent = s.out1;
-      tw.out2.textContent = s.out2;
-      tw.out3.textContent = s.out3;
-    };
-
-    const play = () => {
-      clearTimers();
-      const s = scenes[scene % scenes.length];
-      scene += 1;
-
-      tw.cmd.textContent = '';
-      tw.out1.textContent = '';
-      tw.out2.textContent = '';
-      tw.out3.textContent = '';
-
-      let i = 0;
-      const type = () => {
-        if (i <= s.cmd.length) {
-          tw.cmd.textContent = s.cmd.slice(0, i);
-          i += 1;
-          later(type, 20 + (Math.random() * 16));
-          return;
-        }
-        later(() => { tw.out1.textContent = s.out1; }, 260);
-        later(() => { tw.out2.textContent = s.out2; }, 680);
-        later(() => { tw.out3.textContent = s.out3; }, 1060);
-        later(play, 5000);
-      };
-      type();
-    };
-
-    if (reduceMotion) {
-      renderStatic();
-    } else {
-      let started = false;
-      const term = document.getElementById('terminal');
-      if ('IntersectionObserver' in window && term) {
-        new IntersectionObserver((entries, obs) => {
-          if (entries[0].isIntersecting && !started) {
-            started = true;
-            play();
-            obs.disconnect();
-          }
-        }, { threshold: 0.3 }).observe(term);
-      } else {
-        play();
-      }
-    }
-  }
-
-  /* ---------------------------------------------------------- tilt + spot */
-  if (finePointer && !reduceMotion) {
-    document.querySelectorAll('[data-tilt]').forEach((card) => {
-      card.addEventListener('pointermove', (e) => {
-        const rect = card.getBoundingClientRect();
-        const px = (e.clientX - rect.left) / rect.width;
-        const py = (e.clientY - rect.top) / rect.height;
-        card.style.setProperty('--mx', `${px * 100}%`);
-        card.style.setProperty('--my', `${py * 100}%`);
-        const rx = (0.5 - py) * 4;
-        const ry = (px - 0.5) * 4;
-        card.style.transform = `perspective(900px) rotateX(${rx}deg) rotateY(${ry}deg) translateY(-3px)`;
-      });
-      card.addEventListener('pointerleave', () => {
-        card.style.transform = '';
-      });
-    });
-
-    document.querySelectorAll('[data-magnetic]').forEach((btn) => {
-      btn.addEventListener('pointermove', (e) => {
-        const rect = btn.getBoundingClientRect();
-        const dx = e.clientX - (rect.left + rect.width / 2);
-        const dy = e.clientY - (rect.top + rect.height / 2);
-        btn.style.transform = `translate(${dx * 0.06}px, ${dy * 0.12}px)`;
-      });
-      btn.addEventListener('pointerleave', () => {
-        btn.style.transform = '';
-      });
-    });
-  }
-
-  /* ---------------------------------------------------------- downloads */
-  const dlInstaller = document.getElementById('dlInstaller');
-  const dlPortable = document.getElementById('dlPortable');
-  const dcStatus = document.getElementById('dcStatus');
-  const dcOsNote = document.getElementById('dcOsNote');
-  const dlSize = document.getElementById('dlSize');
-  const dcSums = document.getElementById('dcSums');
-
-  const isWindows = /Windows/i.test(navigator.userAgent);
-  if (dcOsNote) {
-    dcOsNote.textContent = isWindows
-      ? 'Windows detected · installer is the recommended option.'
-      : 'Windows build shown · macOS and Linux are coming.';
-  }
-
-  function formatBytes(bytes) {
-    if (!bytes || Number.isNaN(bytes)) return '';
-    const mb = bytes / (1024 * 1024);
-    if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
-    return `${Math.round(mb)} MB`;
-  }
-
-  async function checkDownload(anchor, onMissing) {
-    if (!anchor) return;
-    try {
-      const res = await fetch(anchor.getAttribute('href'), { method: 'HEAD', cache: 'no-store' });
-      if (res.status === 404 || res.status === 410) throw new Error(String(res.status));
-      const size = Number(res.headers.get('content-length') || 0);
-      if (anchor === dlInstaller && dlSize && size) dlSize.textContent = formatBytes(size);
-      const sizeEl = anchor.querySelector('.dl-size');
-      if (sizeEl && size) sizeEl.textContent = formatBytes(size);
-      anchor.classList.remove('building');
-      anchor.dataset.ready = 'true';
-      return res;
-    } catch (error) {
-      const code = Number(error && error.message);
-      if (code === 404 || code === 410) {
-        anchor.dataset.ready = 'false';
-        onMissing();
-      } else {
-        // GitHub Releases and other cross-origin hosts may block HEAD/CORS.
-        // Keep the link usable instead of falsely labeling the build missing.
-        anchor.classList.remove('building');
-        anchor.dataset.ready = 'unknown';
-      }
-      return null;
-    }
-  }
-
-  if (dlInstaller) {
-    checkDownload(dlInstaller, () => {
-      dlInstaller.classList.add('building');
-      if (dcStatus) {
-        dcStatus.textContent = 'BUILD NOT FOUND';
-        dcStatus.className = 'dc-status build';
-      }
-      if (dcSums) dcSums.style.opacity = '.4';
-    }).then((res) => {
-      if (dcStatus && dlInstaller.dataset.ready !== 'false') {
-        dcStatus.textContent = 'READY · FILE AVAILABLE';
-        dcStatus.className = 'dc-status ready';
-      }
-    });
-  }
-  checkDownload(dlPortable, () => {
-    dlPortable.classList.add('building');
-  });
-
-  document.querySelectorAll('.download-file').forEach((anchor) => {
-    anchor.addEventListener('click', (e) => {
-      if (anchor.dataset.ready === 'false') {
-        e.preventDefault();
-        toast('The installer has not been built on this machine yet. Run  hornet-site\\build-downloads.ps1  to produce it, then reload.');
-      }
-    });
-  });
-
-  /* ---------------------------------------------------------- year */
-  const yearEl = document.getElementById('year');
-  if (yearEl) yearEl.textContent = String(new Date().getFullYear());
-
-  /* ---------------------------------------------------------- misc */
-  // Close the mobile menu when resizing back to desktop.
+  window.addEventListener('scroll', queueScroll, { passive: true });
   window.addEventListener('resize', () => {
-    if (window.innerWidth > 900 && navLinks && navToggle) {
-      navLinks.classList.remove('open');
-      navToggle.setAttribute('aria-expanded', 'false');
-    }
+    resizeStage();
+    queueScroll();
   });
+
+  /* ---------------------------------------------------------- pointer */
+  window.addEventListener('pointermove', (event) => {
+    stageState.mouseX = (event.clientX / window.innerWidth) * 2 - 1;
+    stageState.mouseY = (event.clientY / window.innerHeight) * 2 - 1;
+
+    if (!stageState.dragging) return;
+    const dx = event.clientX - stageState.lastX;
+    const dy = event.clientY - stageState.lastY;
+    stageState.lastX = event.clientX;
+    stageState.lastY = event.clientY;
+    stageState.velY += dx * 0.00075;
+    stageState.velX += dy * 0.0005;
+  }, { passive: true });
+
+  window.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    if (event.target.closest('a, button')) return;
+    stageState.dragging = true;
+    stageState.lastX = event.clientX;
+    stageState.lastY = event.clientY;
+    document.body.style.cursor = 'grabbing';
+  });
+
+  function endDrag() {
+    if (!stageState.dragging) return;
+    stageState.dragging = false;
+    document.body.style.cursor = '';
+  }
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+  window.addEventListener('blur', endDrag);
+
+  document.addEventListener('visibilitychange', () => {
+    stageState.visible = !document.hidden;
+  });
+
+  /* ---------------------------------------------------------- boot */
+  function boot() {
+    if (!canvas || !hasWebGL()) {
+      if (fallback) fallback.classList.add('show');
+      finishLoader();
+      return;
+    }
+
+    try {
+      stage = buildStage();
+    } catch (error) {
+      if (fallback) fallback.classList.add('show');
+      if (canvas) canvas.style.display = 'none';
+      finishLoader();
+      return;
+    }
+
+    // Set initial layout so the first frame is already composed.
+    readScroll();
+    stageState.smoothScroll = stageState.targetScroll;
+    layoutStage(1);
+    stage.renderer.render(stage.scene, stage.camera);
+    finishLoader();
+
+    if (reduceMotion) {
+      renderOnce();
+      return;
+    }
+
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      if (!stageState.visible) {
+        clock.getDelta();
+        return;
+      }
+
+      const delta = Math.min(clock.getDelta(), 0.2);
+      const scrollK = 1 - Math.exp(-12 * delta);
+
+      stageState.smoothScroll += (stageState.targetScroll - stageState.smoothScroll) * scrollK;
+
+      // Inertial spin
+      stageState.spinY += stageState.velY + delta * 0.14;
+      stageState.spinX += stageState.velX;
+      stageState.velY *= 0.94;
+      stageState.velX *= 0.92;
+      stageState.spinX = clamp(stageState.spinX, -0.55, 0.55);
+
+      layoutStage(delta);
+      stage.coreGroup.rotation.set(stageState.spinX, stageState.spinY, 0);
+
+      stage.inner.rotation.y -= delta * 0.32;
+      stage.inner.rotation.x += delta * 0.12;
+      const pulse = 1 + Math.sin(clock.elapsedTime * 1.6) * 0.035;
+      stage.inner.scale.setScalar(pulse);
+
+      stage.ringGroup.rotation.y += delta * 0.09;
+      stage.ringGroup.rotation.x += delta * 0.018;
+
+      stage.shards.rotation.y -= delta * 0.06;
+      stage.shardData.forEach((item, i) => {
+        item.angle += delta * item.speed;
+        item.shard.position.x = Math.cos(item.angle) * item.radius;
+        item.shard.position.z = Math.sin(item.angle) * item.radius;
+        item.shard.position.y = item.height + Math.sin(clock.elapsedTime * 0.7 + i) * 0.09;
+        item.shard.rotation.x += delta * 0.5;
+        item.shard.rotation.z += delta * 0.35;
+      });
+
+      stage.dust.rotation.y += delta * 0.02;
+      stage.dust.rotation.x += delta * 0.006;
+
+      stage.glow.material.opacity = 0.78 + Math.sin(clock.elapsedTime * 1.2) * 0.08;
+
+      stage.renderer.render(stage.scene, stage.camera);
+    }
+
+    animate();
+  }
+
+  readScroll();
+  updateChrome(window.scrollY || 0, Math.max(1, document.documentElement.scrollHeight - window.innerHeight));
+  boot();
 })();
