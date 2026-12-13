@@ -1,5 +1,9 @@
 # HORNET — download site
 
+**Live:** <https://sapbica-ctrl.github.io/hornet/>  
+**3D experience:** <https://sapbica-ctrl.github.io/hornet/3d/>  
+**Installers:** <https://github.com/sapbica-ctrl/hornet/releases>
+
 A self-contained landing page for HORNET: dark amber HUD aesthetic, animated
 ASCII core, live terminal demo, capability grid, privacy section, and a real
 download panel with SHA-256 checksums.
@@ -121,13 +125,31 @@ without launching it.
 
 ## Deploying
 
-The folder is fully static. Upload it as-is to any static host
-(Netlify, Cloudflare Pages, GitHub Pages, S3, nginx). Keep `downloads/`
-alongside `index.html`.
+This copy is published with **GitHub Pages** (repo
+`sapbica-ctrl/hornet`, branch `main`, root folder), and the large installers
+live as **GitHub Release** assets:
 
-If you host the installers elsewhere (e.g. a GitHub Release), change the two
-`href` values in `index.html` (`#dlInstaller`, `#dlPortable`) and the
-`SHA256SUMS.txt` link in the download card.
+```
+https://github.com/sapbica-ctrl/hornet/releases/download/v1.0.0/HORNET-Core-1.0.0-setup.exe
+https://github.com/sapbica-ctrl/hornet/releases/download/v1.0.0/HORNET-Core-1.0.0-portable.exe
+```
+
+That split is deliberate: GitHub Pages and Netlify/Cloudflare reject very
+large single files, while GitHub Releases allow up to 2 GB per asset.
+
+To publish an update:
+
+1. Bump `version` in the Electron `package.json` and rebuild the installers.
+2. Create a release tagged `v<version>` and upload the two `.exe` files plus
+   `SHA256SUMS.txt`.
+3. Point the download links in `index.html` and the `url` in
+   `downloads/latest.json` at the new release tag.
+4. Commit and push `hornet-site/` to the `main` branch; Pages redeploys
+   automatically.
+
+The folder is otherwise fully static and can also be uploaded to any static
+host (Netlify, Cloudflare Pages, S3, nginx). Keep `downloads/` alongside
+`index.html`.
 
 ## Files
 
